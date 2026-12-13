@@ -1,5 +1,153 @@
-# \<model 1 implementation\>
+---
+title: "Model 1: Does a Fire Spread?"
+format: html
+editor: visual
+execute:
+  warning: false
+  message: false
+---
 
-get data setup from `../scripts/setup.r`
+```{r}
+source("../scripts/setup.R")
+library(broom)
 
-Model 1 checklist: fit glm(..., family = binomial) with and without the interaction, compare them with anova(m0, m1, test = "Chisq"), report odds ratios (exp(coef)) with CIs, and check fit with binned residuals and a cross-validated AUC.
+nrow(ff_model)       
+count(ff_model, spread)
+```
+
+## 1. Fit with and without the temp × moisture interaction
+
+```{r}
+f <- model_formulas("spread")
+f$main
+f$int
+
+m0 <- glm(f$main, family = binomial, data = ff_model)
+m1 <- glm(f$int, family = binomial, data = ff_model)
+
+summary(m1)
+```
+
+## 2. Likelihood-ratio test: does the interaction help?
+
+```{r}
+lr_test <- anova(m0, m1, test = "Chisq")
+lr_test
+
+lr_p <- lr_test$`Pr(>Chi)`[2]
+final_glm <- if (lr_p < 0.05) m1 else m0
+formula(final_glm)
+```
+
+## 3. Odds ratios with 95% CIs
+
+An odds ratio (OR) is exp(β). OR \> 1 means the predictor raises the odds that a fire spreads, and OR \< 1 means it lowers them. For example, OR = 1.10 for wind means each extra km/h multiplies the odds of spreading by 1.10 (+10%).
+
+```{r}
+or_tbl <- tidy(final_glm, conf.int = TRUE, exponentiate = TRUE) |>
+  filter(term != "(Intercept)") |>
+  select(term, estimate, conf.low, conf.high, p.value)
+
+knitr::kable(or_tbl, digits = 3,
+             col.names = c("Term", "Odds ratio", "95% CI low", "95% CI high", "p-value"))
+```
+
+```{r}
+ggplot(or_tbl, aes(estimate, fct_rev(term))) +
+  geom_vline(xintercept = 1, linetype = "dashed") +
+  geom_errorbarh(aes(xmin = conf.low, xmax = conf.high), height = 0.2) +
+  geom_point() +
+  scale_x_log10() +
+  labs(title = "Odds ratios for fire spread (95% CI)", x = "Odds ratio (log scale)", y = NULL)
+```
+
+## 4. Predicted probability of spread vs. temperature, by moisture
+
+```{r}
+# Three moisture levels (10th, 50th, 90th percentile), temperature varied
+moist_levels <- quantile(ff_model[[moisture]], c(0.1, 0.5, 0.9))
+temp_seq     <- seq(min(ff_model$temp_c), max(ff_model$temp_c), length.out = 50)
+
+grid <- prediction_grid(ff_model, temp_c = temp_seq, !!moisture := moist_levels)
+
+grid$p_spread <- predict(final_glm, newdata = grid, type = "response")
+
+ggplot(grid, aes(temp_c + mean(ff_model$temp), p_spread,
+                 color = factor(round(.data[[moisture]] + mean(ff_model[[moisture_raw]]))))) +
+  geom_line(linewidth = 1) +
+  scale_y_continuous(labels = percent, limits = c(0, 1)) +
+  labs(title = "Predicted probability a fire spreads",
+       x = "Temperature (°C)", y = "P(spread)", color = moisture_label)
+```
+
+## 5. Binned residuals
+
+Raw residuals from a logistic model are only 0 − p or 1 − p, so we group fires into bins by fitted probability and plot the average residual in each bin. If the model fits, about 95% of bins should fall inside the ±2 SE bands.
+
+```{r}
+binned <- tibble(
+  fitted = fitted(final_glm),
+  resid  = ff_model$spread - fitted
+) |>
+  mutate(bin = ntile(fitted, 20)) |>
+  group_by(bin) |>
+  summarise(fitted = mean(fitted), resid = mean(resid), n = n(), .groups = "drop") |>
+  mutate(se = 2 * sqrt(fitted * (1 - fitted) / n))
+
+ggplot(binned, aes(fitted, resid)) +
+  geom_hline(yintercept = 0, linetype = "dashed") +
+  geom_line(aes(y = se), color = "grey50") +
+  geom_line(aes(y = -se), color = "grey50") +
+  geom_point() +
+  labs(title = "Binned residuals (20 bins)", x = "Fitted P(spread)", y = "Average residual")
+
+# Share of bins outside the bands (want roughly 5% or less)
+mean(abs(binned$resid) > binned$se)
+```
+
+## 6. Cross-validated AUC
+
+AUC is the chance that a random fire that spread gets a higher predicted probability than a random fire that didn't. 0.5 is a coin flip and 1 is perfect.
+
+```{r}
+# AUC from ranks (the Mann-Whitney formula), so no extra package is needed
+auc <- function(y, p) {
+  r  <- rank(p)
+  n1 <- sum(y == 1)
+  n0 <- sum(y == 0)
+  (sum(r[y == 1]) - n1 * (n1 + 1) / 2) / (n1 * n0)
+}
+
+set.seed(42)
+k <- 10
+folds <- sample(rep(1:k, length.out = nrow(ff_model)))
+
+cv_auc <- map_dbl(1:k, \(i) {
+  train <- ff_model[folds != i, ]
+  test  <- ff_model[folds == i, ]
+  fit   <- glm(formula(final_glm), family = binomial, data = train)
+  auc(test$spread, predict(fit, newdata = test, type = "response"))
+})
+
+tibble(
+  `CV AUC (mean)` = mean(cv_auc),
+  `CV AUC (SD)`   = sd(cv_auc),
+  `In-sample AUC` = auc(ff_model$spread, fitted(final_glm))
+) |> knitr::kable(digits = 3)
+```
+
+## 7. Sensitivity check: refit without the 4 duplicate rows
+
+Decision 1 in setup.R keeps the duplicates. This checks that keeping them doesn't change the conclusions.
+
+```{r}
+ff_nodup <- ff_model |> distinct(across(-weather_day), .keep_all = TRUE)
+nrow(ff_nodup) 
+
+glm_nodup <- update(final_glm, data = ff_nodup)
+
+tibble(term = names(coef(final_glm)),
+       OR_all      = exp(coef(final_glm)),
+       OR_no_dups  = exp(coef(glm_nodup))) |>
+  knitr::kable(digits = 3)
+```

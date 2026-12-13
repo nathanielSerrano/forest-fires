@@ -19,7 +19,20 @@ dew_point <- function(temp, RH, a = 17.625, b = 243.04) {
 
 # ---- Data ------------------------------------------------------------------
 
-forestfires <- read_csv("../data/forestfires.csv", show_col_types = FALSE) |>
+# Find data/forestfires.csv from the project root or any subfolder (eda/, models/,
+# scripts/), so this file works whatever the working directory is.
+find_data <- function(file = file.path("data", "forestfires.csv")) {
+  dir <- getwd()
+  repeat {
+    path <- file.path(dir, file)
+    if (file.exists(path)) return(path)
+    parent <- dirname(dir)
+    if (parent == dir) stop("Could not find ", file, " above ", getwd())
+    dir <- parent
+  }
+}
+
+forestfires <- read_csv(find_data(), show_col_types = FALSE) |>
   mutate(
     month    = factor(month, levels = tolower(month.abb)),
     day      = factor(day, levels = c("mon", "tue", "wed", "thu", "fri", "sat", "sun")),
