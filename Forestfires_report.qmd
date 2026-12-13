@@ -56,6 +56,8 @@ We used the following R packages: tidyverse, broom, scales, and tidymodels.
 
 ### Methods
 
+We choose to implement two different models one to capture the spread and one to capture the size.
+
 A clear explanation of what methods and models you chose to employ, and things like hyperparameter tuning and model selection.
 
 ### Results
