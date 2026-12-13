@@ -3,13 +3,13 @@ title: "Forest Fires"
 format: html
 editor: visual
 ---
-  
 
 ```{r}
 library(scales)
 library(tidyverse)
+library(broom)
 
-forestfires <- read_csv("./data/forest+fires/forestfires.csv")
+forestfires <- read_csv("./forestfires.csv")
 glimpse(forestfires)
 ```
 
@@ -49,8 +49,82 @@ ggplot(forestfires, aes(month, fill = (area > 0.0 & FFMC < 95))) +
   )
 ```
 
+Adding a filter for season to create better bins.
 ```{r}
+forestfires <- forestfires |>
+  filter(area > 0) |>
+  mutate(
+    log_area = log(area),
+    season = case_when(
+      month %in% c("jan", "feb", "dec") ~ "winter",
+      month %in% c("mar", "apr", "may") ~ "spring",
+      month %in% c("jun", "jul", "aug") ~ "summer",
+      TRUE ~ "fall"
+    ),
+    season = factor(season, levels = c("summer", "spring", "fall", "winter"))
+  )
+```
 
+Preprocess the dataset
+```{r}
+set.seed(42)
+train_idx <- sample(seq_len(nrow(forestfires)), size = floor(0.8 * nrow(forestfires)))
+train_df <- forestfires[train_idx, ]
+test_df  <- forestfires[-train_idx, ]
+```
 
+Create the models
+```{r}
+base_lm <- lm(log_area ~ temp + RH + wind + rain + FFMC + DMC + DC + ISI + season, data = train_df)
 
+fitted_lm <- lm(log_area ~ temp + RH + wind + rain + FFMC + DMC + ISI + season, data = train_df)
+```
+
+Find the coefficients and fit the statistics
+```{r}
+coef <- tidy(fitted_lm, conf.int = TRUE)
+stats <- glimpse(fitted_lm)
+```
+
+```{r}
+lm_aug <- augment(fitted_lm)
+
+resid_plot <- ggplot(lm_aug, aes(.fitted, .resid)) +
+  geom_point(alpha = 0.6) +
+  geom_hline(yintercept = 0, linetype = "dashed") +
+  geom_smooth(se = FALSE, method = "loess", formula = y ~ x) +
+  labs(title = "Residuals vs Fitted", x = "Fitted log(area)", y = "Residual")
+
+qq_plot <- ggplot(lm_aug, aes(sample = .std.resid)) +
+  stat_qq(alpha = 0.6) +
+  stat_qq_line() +
+  labs(title = "Normal Q-Q Plot of Standardized Residuals",
+       x = "Theoretical quantiles", y = "Standardized residuals")
+```
+
+```{r}
+test_pred <- predict(fitted_lm, newdata = test_df)
+baseline  <- mean(train_df$log_area)
+
+eval_lm <- tibble(
+  model = c("Linear model", "Baseline (mean)"),
+  RMSE  = c(sqrt(mean((test_df$log_area - test_pred)^2)),
+            sqrt(mean((test_df$log_area - baseline)^2))),
+  MAE   = c(mean(abs(test_df$log_area - test_pred)),
+            mean(abs(test_df$log_area - baseline)))
+)
+
+pred_plot <- ggplot(tibble(actual = test_df$log_area, predicted = test_pred),
+                    aes(actual, predicted)) +
+  geom_point(alpha = 0.6) +
+  geom_abline(linetype = "dashed") +
+  labs(title = "Predicted vs Actual log(area), Test Set",
+       x = "Actual log(area)", y = "Predicted log(area)")
+
+```
+
+```{r}
+qq_plot
+resid_plot
+pred_plot
 ```
