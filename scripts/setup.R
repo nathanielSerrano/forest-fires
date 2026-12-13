@@ -72,7 +72,7 @@ preds <- c("FFMC", "DMC", "DC", "ISI", "temp", "RH", "dew", "wind")
 # Change these here and both models change together.
 
 moisture  <- "RH_c"                          # Decision 4: "RH_c" or "dew_c"
-fwi_terms <- c("FFMC", "DMC", "DC", "ISI")   # Decision 6: FWI indices to include
+fwi_terms <- c("FFMC", "DMC", "ISI")   # Decision 6: DC dropped (VIF 8-9 in both models, AIC tie)
 
 # Decisions 2-3: rain (8 rainy fires) and day of week are left out; season replaces month.
 main_terms <- c("temp_c", moisture, "wind", fwi_terms, "season")
