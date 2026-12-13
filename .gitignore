@@ -1,0 +1,21 @@
+# Quarto
+.quarto/
+/_freeze/
+/_site/
+*_cache/
+
+# Rendered output (rebuild by rendering forestfires.qmd)
+*.html
+*_files/
+
+# R / RStudio
+.Rhistory
+.RData
+.Rdata
+.Ruserdata
+.Rproj.user/
+.Renviron
+*.Rproj
+
+# macOS
+.DS_Store
