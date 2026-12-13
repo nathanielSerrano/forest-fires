@@ -96,7 +96,7 @@ long <- forestfires |>
     pivot_longer(all_of(preds), names_to = "var", values_to = "value") 
 
 # Distributions by spread 
-ggplot(long, aes(factor), value)) + 
+ggplot(long, aes(factor(spread), value)) +
     geom_boxplot() + 
     facet_wrap(~ var, scales = "free_y") + 
     labs(x = "Spread (area > 0)", y = NULL) 
@@ -109,7 +109,7 @@ emp_logit <- long |>
     summarise(x = mean(value), n = n(), k = sum(spread), .groups = "drop") |> 
     mutate(elogit = log((k + 0.5) / (n - k + 0.5))) 
 
-ggplot(emp_logit, aes(x, logit)) + 
+ggplot(emp_logit, aes(x, elogit)) +
     geom_point() + 
     geom_line() + 
     facet_wrap(~ var, scales = "free_x") + 
@@ -119,12 +119,12 @@ ggplot(emp_logit, aes(x, logit)) +
 ```{r}
 # Temp x RH 
 forestfires |> 
-    mutate(RH_group = cut_number(RH, 3) |> 
+    mutate(RH_group = cut_number(RH, 3)) |>
     ggplot(aes(temp, spread, color = RH_group)) + 
     geom_jitter(height = 0.03, alpha = 0.3) + 
-    geom_smooth(method = "glm", method.args = list(family = binomail), se = FALSE) + 
+    geom_smooth(method = "glm", method.args = list(family = binomial), se = FALSE) + 
     labs(title = "P(spread) vs. temperature, by humidity tercile", 
-        x = "Temperature (ºC)", y = "P(spread)", color = "RM (%)") 
+        x = "Temperature (ºC)", y = "P(spread)", color = "RH (%)") 
 
 # Temp x dew point 
 forestfires |> 
@@ -146,5 +146,8 @@ fires_pos |>
     geom_point(alpha = 0.4) + 
     geom_smooth(method = "loess", se = FALSE) + 
     facet_wrap(~ var, scales = "free_x") + 
-    labs(x = NULL, y = "log(Area)")
+    labs(x = NULL, y = "log(Area)") 
+
+
+
 ```
