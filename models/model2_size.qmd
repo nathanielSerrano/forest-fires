@@ -1,5 +1,172 @@
-#  \<model 2 implementation\>
+---
+title: "Model 2: How Large Does a Fire Get?"
+format: html
+editor: visual
+execute:
+  warning: false
+  message: false
+---
 
-get data setup from `../scripts/setup.r`
+```{r}
+source("../scripts/setup.R")
+library(broom)
+library(car)       # vif()
+library(rsample)   # initial_split(), from tidymodels
 
-Model 2 checklist: fit lm(log_area \~ ...) on fires_pos (n = 270) with and without the interaction, compare them with an F-test, report effects as % change in area (exp(β) − 1), and run residual diagnostics. Look at Cook's distance for the two largest fires (1091 and 746 ha).
+# Model 2 only uses fires that spread (area > 0)
+fires_pos <- ff_model |> filter(spread == 1)
+nrow(fires_pos)
+
+# 80/20 train/test split, seeded so it is reproducible
+set.seed(42)
+split <- initial_split(fires_pos, prop = 0.8)
+train <- training(split)
+test  <- testing(split)
+c(train = nrow(train), test = nrow(test))
+```
+
+## 1. Fit the main-effects model and check collinearity
+
+The response is log(area). Area is heavily right-skewed, and the log puts it on a scale where a linear model is reasonable. A variance inflation factor (VIF) above about 5 means a predictor overlaps heavily with the others, which inflates its standard error. For `season`, which has 3 coefficients, square the last column before comparing it with 5.
+
+```{r}
+f <- model_formulas("log_area")
+f$main
+
+m_full <- lm(f$main, data = train)
+vif(m_full)
+```
+
+## 2. Drop DC?
+
+DC (the Drought Code) builds up over the summer, so it overlaps with `season` and DMC. We refit without it and compare the two models with AIC. A difference under 2 is a tie, and we keep the simpler model.
+
+```{r}
+m_noDC <- update(m_full, . ~ . - DC)
+vif(m_noDC)
+
+aic_tbl <- AIC(m_full, m_noDC)
+aic_tbl
+
+# Keep DC only if it lowers AIC by more than 2
+base_lm <- if (AIC(m_full) < AIC(m_noDC) - 2) m_full else m_noDC
+formula(base_lm)
+```
+
+## 3. F-test: does the temp × moisture interaction help?
+
+```{r}
+m_int <- update(base_lm, as.formula(paste(". ~ . +", int_term)))
+
+f_test <- anova(base_lm, m_int)
+f_test
+
+f_p <- f_test$`Pr(>F)`[2]
+final_lm <- if (f_p < 0.05) m_int else base_lm
+formula(final_lm)
+```
+
+## 4. Effects as % change in burned area
+
+Because the response is log(area), exp(β) is the factor that multiplies the typical fire size for a one-unit increase in a predictor. The % change is (exp(β) − 1) × 100. For example, a % change of 7 for wind means each extra km/h goes with fires about 7% larger. The season rows compare each season with summer.
+
+```{r}
+pct_tbl <- tidy(final_lm, conf.int = TRUE) |>
+  filter(term != "(Intercept)") |>
+  mutate(across(c(estimate, conf.low, conf.high), \(x) (exp(x) - 1) * 100)) |>
+  select(term, estimate, conf.low, conf.high, p.value)
+
+knitr::kable(pct_tbl, digits = 3,
+             col.names = c("Term", "% change in area", "95% CI low", "95% CI high", "p-value"))
+```
+
+```{r}
+ggplot(pct_tbl, aes(estimate, fct_rev(term))) +
+  geom_vline(xintercept = 0, linetype = "dashed") +
+  geom_errorbarh(aes(xmin = conf.low, xmax = conf.high), height = 0.2) +
+  geom_point() +
+  labs(title = "% change in burned area (95% CI)", x = "% change in area", y = NULL)
+```
+
+### What "fall" means here
+
+The seasons are not balanced. Summer is mostly August and fall is mostly September, so the fall coefficient mainly compares September fires with August fires.
+
+```{r}
+count(fires_pos, season, month) |> knitr::kable()
+```
+
+## 5. Predicted fire size by season
+
+Each other predictor is held at its average. exp(predicted log area) is the typical (median) fire size, not the mean.
+
+```{r}
+grid <- prediction_grid(train, season = factor(levels(train$season), levels = levels(train$season)))
+
+pred <- predict(final_lm, newdata = grid, interval = "confidence") |>
+  as_tibble() |>
+  mutate(across(everything(), exp))
+
+bind_cols(grid, pred) |>
+  ggplot(aes(fit, fct_rev(season))) +
+  geom_errorbarh(aes(xmin = lwr, xmax = upr), height = 0.2) +
+  geom_point() +
+  labs(title = "Predicted typical fire size by season (95% CI)",
+       x = "Burned area (hectares)", y = NULL)
+```
+
+## 6. Residual diagnostics
+
+Residuals vs. fitted should scatter evenly around 0 with no curve or funnel. The Q-Q points should follow the diagonal. A Cook's distance above 4/n is worth a look, and above 1 is serious.
+
+```{r}
+#| fig-height: 7
+par(mfrow = c(2, 2))
+plot(final_lm)
+par(mfrow = c(1, 1))
+```
+
+```{r}
+# Most influential fires
+augment(final_lm, data = train) |>
+  arrange(desc(.cooksd)) |>
+  select(area, log_area, month, .fitted, .resid, .cooksd) |>
+  head(5) |>
+  knitr::kable(digits = 3)
+
+4 / nrow(train)   # Cook's distance cutoff
+
+# Are the two largest fires (1091 and 746 ha) in the training set?
+train |> filter(area > 700) |> select(area, month)
+```
+
+## 7. Test-set performance
+
+We compare the model's RMSE on the 54 held-out fires with a baseline that predicts the training mean of log(area) for every fire. Earlier work found this baseline hard to beat. Test R² is 1 − (model SSE / baseline SSE), so a value below 0 means the model did worse than the baseline.
+
+```{r}
+test_pred <- tibble(
+  actual   = test$log_area,
+  model    = predict(final_lm, newdata = test),
+  baseline = mean(train$log_area)
+)
+
+test_pred |>
+  summarise(
+    `RMSE (model)`    = sqrt(mean((actual - model)^2)),
+    `RMSE (baseline)` = sqrt(mean((actual - baseline)^2)),
+    `Test R²`         = 1 - sum((actual - model)^2) / sum((actual - baseline)^2)
+  ) |>
+  knitr::kable(digits = 3)
+```
+
+## 8. Sensitivity check: the 4 duplicate rows
+
+Decision 1 in setup.R keeps the 4 duplicate rows. Only one of them is a fire that spread (a 28.7 ha fire in March), so at most one extra row can affect Model 2. This counts how many duplicates ended up in the data each step uses.
+
+```{r}
+c(fires_pos = sum(duplicated(fires_pos)),
+  train     = sum(duplicated(train)))
+```
+
+If `train` is 0, the training data has no duplicates, so the coefficients above are unaffected and no refit is needed. The two copies were split between the training and test sets, or both went to the test set.
