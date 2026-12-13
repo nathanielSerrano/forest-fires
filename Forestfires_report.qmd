@@ -44,7 +44,7 @@ The Forest Fires dataset is widely used as a benchmark for new machine-learning 
 
 ### Preprocessing
 
-The dataset has no missing values, so no rows needed to be removed or imputed. We then checked the data for quality issues. Four rows are exact duplicates of other rows, which we removed, due to the low plausibly of two fires can sharing the same conditions. The Fine Fuel Moisture Code (FFMC) has a long left tail: 12 fires have an FFMC below 80, with a minimum of 18.7, while the median is 91.6. Rain is also very sparse, since only 8 of the 517 fires had any rain recorded.
+The dataset has no missing values, so no rows needed to be removed or imputed. We then checked the data for quality issues. Four rows are exact duplicates of other rows, which not removed, due to the high plausibly of two fires occurring in the same place on the same day. It is impossible to fully identify them as duplicates without the information on time and year of the fire. The Fine Fuel Moisture Code (FFMC) has a long left tail: 12 fires have an FFMC below 80, with a minimum of 18.7, while the median is 91.6. Rain is also very sparse, since only 8 of the 517 fires had any rain recorded.
 
 Next, we created new variables. We converted `month` and `day` to ordered factors and grouped the months into a `season` factor (winter, spring, summer, and fall), because several months have only one or two fires. We also added `rain_any`, which records whether any rain fell, and `dew`, the dew point calculated from temperature and relative humidity.
 
