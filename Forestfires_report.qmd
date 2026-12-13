@@ -44,7 +44,15 @@ The Forest Fires dataset is widely used as a benchmark for new machine-learning 
 
 ### Preprocessing
 
-Description preprocessing and data flow pipeline, as well as relevant notes on coding.
+The dataset has no missing values, so no rows needed to be removed or imputed. We then checked the data for quality issues. Four rows are exact duplicates of other rows, which we removed, due to the low plausibly of two fires can sharing the same conditions. The Fine Fuel Moisture Code (FFMC) has a long left tail: 12 fires have an FFMC below 80, with a minimum of 18.7, while the median is 91.6. Rain is also very sparse, since only 8 of the 517 fires had any rain recorded.
+
+Next, we created new variables. We converted `month` and `day` to ordered factors and grouped the months into a `season` factor (winter, spring, summer, and fall), because several months have only one or two fires. We also added `rain_any`, which records whether any rain fell, and `dew`, the dew point calculated from temperature and relative humidity.
+
+We then built the outcome for each model. For the logistic model, `spread` equals 1 if a fire burned more than 0 hectares and 0 otherwise, which gives 270 fires that spread and 247 that did not. For the linear model, we took the log of the burned area. Area is measured in hectares and is heavily right-skewed: among fires that spread, the median is 6.4 hectares but the largest fire burned 1,090 hectares. The log transform puts area on a much more manageable scale. Because log(0) is undefined, `log_area` is only defined for fires that spread.
+
+The two models use different subsets of the data. The logistic model uses all 517 fires, and the linear model uses the 270 fires that spread. For the linear model, we split those 270 fires into an 80/20 training and test set, giving 216 rows for training and 54 for testing. The test set lets us check how well the model predicts fires it has not seen. We set a random seed before splitting so that our results are reproducible.
+
+We used the following R packages: tidyverse, broom, scales, and tidymodels.
 
 ### Methods
 

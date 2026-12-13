@@ -8,6 +8,7 @@ editor: visual
 library(scales)
 library(tidyverse)
 library(broom)
+library(tidymodels)
 
 forestfires <- read_csv("./forestfires.csv")
 dew_point <- function(temp, RH, a = 17.625, b = 243.04) {
@@ -15,7 +16,7 @@ dew_point <- function(temp, RH, a = 17.625, b = 243.04) {
     b * g / (a - g)
 }
  
-forestfires <- read_csv("./data/forestfires.csv") |> 
+forestfires |> 
     mutate(
         month = factor(month, levels = tolower(month.abb)), 
         day = factor(day, levels = c("mon", "tue", "wed", "thu", "fri", "sat", "sun")), 
@@ -89,8 +90,8 @@ ggplot(forestfires, aes(month, fill = factor(spread, labels = c("No (0 ha)", "Ye
         x = "Month", y = "Proportion", fill = "Spread?") 
 
 forestfires |> group_by(season) |> summarise(n = n(), spread_rate = mean(spread))
-forestfires |> group_by(day) |> summarise(n = n(), spread_rate = mean(spread))
 
+forestfires |> group_by(day) |> summarise(n = n(), spread_rate = mean(spread))
 ```
 
 Adding a filter for season to create better bins.
@@ -222,7 +223,4 @@ fires_pos |>
     geom_smooth(method = "loess", se = FALSE) + 
     facet_wrap(~ var, scales = "free_x") + 
     labs(x = NULL, y = "log(Area)") 
-
-
-
 ```
