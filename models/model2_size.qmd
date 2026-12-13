@@ -1,6 +1,6 @@
 ---
 title: "Model 2: How Large Does a Fire Get?"
-format: html
+format: pdf
 editor: visual
 execute:
   warning: false
@@ -64,6 +64,20 @@ f_test
 f_p <- f_test$`Pr(>F)`[2]
 final_lm <- if (f_p < 0.05) m_int else base_lm
 formula(final_lm)
+```
+
+### Humidity or dew point?
+
+Dew point combines temperature and humidity into one measure. We compare it with the relative-humidity versions using AIC. A difference under 2 is a tie.
+
+```{r}
+m_dew <- update(base_lm, . ~ . - RH_c + dew_c)
+
+tibble(
+  Model = c("temp + RH", "temp × RH", "temp + dew point"),
+  AIC   = c(AIC(base_lm), AIC(m_int), AIC(m_dew))
+) |>
+  knitr::kable(digits = 2)
 ```
 
 ## 4. Effects as % change in burned area
@@ -190,4 +204,16 @@ tibble(
 ) |>
   filter(term != "(Intercept)") |>
   knitr::kable(digits = 3, col.names = c("Term", "p-value (usual)", "p-value (clustered by day)"))
+```
+
+## 10. Does location help Model 2?
+
+Location improved Model 1 (Decision 7), so we check whether it also helps here. As in Model 1, the grid column and row are categories, with rows 8 and 9 merged into row 6.
+
+```{r}
+train_loc <- train |> mutate(Xf = factor(X), Yf = factor(pmin(Y, 6)))
+m_loc     <- update(final_lm, . ~ . + Xf + Yf, data = train_loc)
+
+anova(final_lm, m_loc)   # F-test for all location terms together
+AIC(final_lm, m_loc)
 ```

@@ -44,7 +44,9 @@ ggplot(forestfires, aes(month)) +
 ggplot(forestfires, aes(area)) + 
     geom_histogram(bins = 50) + 
     labs(title = "Burned area (all fires)", x = "Area (ha)", y = "Count") 
+```
 
+```{r}
 forestfires |> 
     filter(area > 0) |> 
     ggplot(aes(log_area)) + 
