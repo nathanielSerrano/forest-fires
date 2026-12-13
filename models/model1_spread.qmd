@@ -1,0 +1,5 @@
+# \<model 1 implementation\>
+
+get data setup from `../scripts/setup.r`
+
+Model 1 checklist: fit glm(..., family = binomial) with and without the interaction, compare them with anova(m0, m1, test = "Chisq"), report odds ratios (exp(coef)) with CIs, and check fit with binned residuals and a cross-validated AUC.

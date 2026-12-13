@@ -1,0 +1,5 @@
+#  \<model 2 implementation\>
+
+get data setup from `../scripts/setup.r`
+
+Model 2 checklist: fit lm(log_area \~ ...) on fires_pos (n = 270) with and without the interaction, compare them with an F-test, report effects as % change in area (exp(β) − 1), and run residual diagnostics. Look at Cook's distance for the two largest fires (1091 and 746 ha).

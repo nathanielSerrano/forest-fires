@@ -1,40 +1,20 @@
 ---
 title: "Forest Fires"
-format: html
+format: pdf
 editor: visual
 ---
 
+## Setup
+
 ```{r}
-library(scales)
-library(tidyverse)
-
-dew_point <- function(temp, RH, a = 17.625, b = 243.04) {
-    g <- log(RH / 100) + a * temp / (b + temp) 
-    b * g / (a - g)
-}
- 
-forestfires <- read_csv("./data/forestfires.csv") |> 
-    mutate(
-        month = factor(month, levels = tolower(month.abb)), 
-        day = factor(day, levels = c("mon", "tue", "wed", "thu", "fri", "sat", "sun")), 
-        season = case_when(
-            month %in% c("dec", "jan", "feb") ~ "winter", 
-            month %in% c("mar", "apr", "may") ~ "spring", 
-            month %in% c("jun", "jul", "aug") ~ "summer", 
-            TRUE                              ~ "fall"
-        ) |> factor(levels = c("winter", "spring", "summer", "fall")), 
-    spread = as.integer(area > 0), 
-    log_area = if_else(area > 0, log(area), NA_real_), 
-    rain_any = rain > 0, 
-    dew = dew_point(temp, RH)
-    )
-
-preds <- c("FFMC", "DMC", "DC", "ISI", "temp", "RH", "dew", "wind") 
+#| message: false
+# Shared data prep: libraries, dew_point(), forestfires, preds
+source("../scripts/setup.R")
 
 glimpse(forestfires)
 ```
 
-Data quality check
+## Data quality
 
 ```{r}
 # Exact duplicate rows
@@ -91,6 +71,8 @@ forestfires |> group_by(day) |> summarise(n = n(), spread_rate = mean(spread))
 
 ```
 
+## Model 1: predictors vs. spread
+
 ```{r}
 long <- forestfires |> 
     pivot_longer(all_of(preds), names_to = "var", values_to = "value") 
@@ -116,6 +98,8 @@ ggplot(emp_logit, aes(x, elogit)) +
     labs(x = "Predictor (bin mean)", y = "Empirical log-odds of spread")
 ```
 
+Interaction check: if the lines have different slopes, that suggests an interaction
+
 ```{r}
 # Temp x RH 
 forestfires |> 
@@ -137,6 +121,8 @@ forestfires |>
 
 ```
 
+## Model 2: predictors vs. log(area), for fires that spread
+
 ```{r}
 fires_pos <- forestfires |> filter(area > 0) 
 
@@ -148,6 +134,49 @@ fires_pos |>
     facet_wrap(~ var, scales = "free_x") + 
     labs(x = NULL, y = "log(Area)") 
 
+fires_pos |> 
+    mutate(RH_group = cut_number(RH, 3)) |> 
+    ggplot(aes(temp, log_area, color = RH_group)) + 
+    geom_point(alpha = 0.4) + 
+    geom_smooth(method = "lm", se = FALSE) + 
+    labs(title = "log(Area) vs. temperature, by humidity tercile", 
+        x = "Temperature (ºC)", y = "log(Area)", color = "RH (%)")
 
+```
 
+## Collinearity
+
+```{r}
+cor_mat <- cor(forestfires[preds]) 
+
+as.data.frame(as.table(cor_mat)) |> 
+    ggplot(aes(Var1, Var2, fill = Freq)) + 
+    geom_tile() + 
+    geom_text(aes(label = round(Freq, 2)), size =3) + 
+    scale_fill_gradient2(limits = c(-1, 1)) + 
+    labs(x = NULL, y = NULL, fill = "r") 
+
+# Dew point is almost fully determined by temp and RH
+summary(lm(dew ~ temp * RH, data = forestfires))$r.squared 
+
+# VIFs for a candidate Model 1 
+vif_preds <- c("FFMC", "DMC", "DC", "ISI", "temp", "RH", "wind")
+round(diag(solve(cor(forestfires[vif_preds]))), 2)
+```
+
+## Location
+
+```{r}
+forestfires |> 
+    group_by(X, Y) |>
+    summarise(n = n(), spread_rate = mean(spread), .groups = "drop") |> 
+    ggplot(aes(X, Y, fill = spread_rate)) + 
+    geom_tile(color = "white") + 
+    geom_text(aes(label = n), size = 3) + 
+    scale_x_continuous(breaks = 1:9) + 
+    scale_y_reverse(breaks = 1:9) + 
+    scale_fill_viridis_c(labels = percent) + 
+    coord_equal() + 
+    labs(title = "Spread rate by park grid cell (labels = number of fires)", 
+        fill = "Spread rate")
 ```
