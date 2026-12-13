@@ -1,0 +1,67 @@
+---
+title: "What Makes a Small Fire a Big One? Modeling Burned Area in Montesinho Natural Park"
+authors: "Nathaniel Serrano & Courtney Jackson"
+format: html
+editor: visual
+---
+
+### Overview of the Project
+
+Wildfires cause serious environmental and economic damage. Knowing which conditions lead to larger fires could help fire services decide where to send people and equipment. We will model the burned area of forest fires in Montesinho Natural Park in northeastern Portugal. Our predictors are weather conditions, the indices from the Canadian Fire Weather Index (FWI) system, location, and the time of year.
+
+Burned area is hard to model because it is very skewed. Of the 517 fires in the data, 247 (47.8%) are recorded as 0 hectares because very small fires (less than 100m^2^) were logged as zero. A few fires are very large. A single regression on this outcome tends to fit poorly, so we will split the problem into two questions:
+
+1.  Does a fire spread?
+    a.  A logistic regression that models the probability a fire burns with an area \> 0
+    b.  Add as an interaction: Does the effect of temperature on spreading depend on humidity?
+        i.  Add temperature × humidity interaction term to this logistic regression
+2.  If it spreads, how large does it get?
+    a.  For fires with area \> 0, fit a regression on log burned area
+
+Our goal is to understand *which* conditions matter, not only to predict. Instead of reporting prediction error alone, we interpret each model's coefficients to describe how much each factor changes a fire's chance of spreading and its expected size. Both models include temperature, humidity, and a temperature × humidity interaction term, so we can test whether the effect of heat depends on how dry the air is.
+
+#### Data
+
+The data comes from the UCI Machine Learning Repository's Forest Fires dataset (<https://archive.ics.uci.edu/dataset/162/forest+fires>; Cortez & Morais, 2007, <https://doi.org/10.24432/C5D88D>). It contains 517 fires recorded in Montesinho Natural Park from January 2000 to December 2003. Each fire has 12 predictors and 1 outcome, and there are no missing values.
+
+| Variable | Description |
+|--------------------------------|----------------------------------------|
+| X, Y | Spatial coordinates of the fire on a 9 × 9 grid map of the park |
+| month, day | Month and day of the week the fire occurred |
+| FFMC | Fine Fuel Moisture Code (FWI index for surface litter moisture) |
+| DMC | Duff Moisture Code (FWI index for moisture in loosely packed organic layers) |
+| DC | Drought Code (FWI index for moisture in deep, compact organic layers) |
+| ISI | Initial Spread Index (FWI index for expected rate of spread) |
+| temp | Temperature in °C |
+| RH | Relative humidity in % |
+| wind | Wind speed in km/h |
+| rain | Rain in mm/m^2^ |
+| area | Burned area of the forest in hectares (outcome) |
+
+#### How Our Work Differs from Existing Work
+
+The Forest Fires dataset is widely used as a benchmark for new machine-learning methods. Biau et al. (*Neural Random Forests*) and Wager (*Asymptotic Theory for Random Forests*) use it to test random-forest methods, and Yoon et al. use it to evaluate a genetic-algorithm crossover method. These papers study the methods, not forest fires. Work that focuses on the fires themselves, beginning with Cortez and Morais (2007), aims for prediction accuracy and treats burned area as a single log-transformed outcome, even though 247 of the 517 fires burned less than 100m^2^. Our project instead splits the outcome into whether a fire spreads and how large it grows, and focuses on interpreting which conditions drive each.
+
+### Preprocessing
+
+The dataset has no missing values, so no rows needed to be removed or imputed. We then checked the data for quality issues. Four rows are exact duplicates of other rows, which not removed, due to the high plausibly of two fires occurring in the same place on the same day. It is impossible to fully identify them as duplicates without the information on time and year of the fire. The Fine Fuel Moisture Code (FFMC) has a long left tail: 12 fires have an FFMC below 80, with a minimum of 18.7, while the median is 91.6. Rain is also very sparse, since only 8 of the 517 fires had any rain recorded.
+
+Next, we created new variables. We converted `month` and `day` to ordered factors and grouped the months into a `season` factor (winter, spring, summer, and fall), because several months have only one or two fires. We also added `rain_any`, which records whether any rain fell, and `dew`, the dew point calculated from temperature and relative humidity.
+
+We then built the outcome for each model. For the logistic model, `spread` equals 1 if a fire burned more than 0 hectares and 0 otherwise, which gives 270 fires that spread and 247 that did not. For the linear model, we took the log of the burned area. Area is measured in hectares and is heavily right-skewed: among fires that spread, the median is 6.4 hectares but the largest fire burned 1,090 hectares. The log transform puts area on a much more manageable scale. Because log(0) is undefined, `log_area` is only defined for fires that spread.
+
+The two models use different subsets of the data. The logistic model uses all 517 fires, and the linear model uses the 270 fires that spread. For the linear model, we split those 270 fires into an 80/20 training and test set, giving 216 rows for training and 54 for testing. The test set lets us check how well the model predicts fires it has not seen. We set a random seed before splitting so that our results are reproducible.
+
+We used the following R packages: tidyverse, broom, scales, and tidymodels.
+
+### Methods
+
+A clear explanation of what methods and models you chose to employ, and things like hyperparameter tuning and model selection.
+
+### Results
+
+What does your model do, and how well does it do it? This is vague because it is very much dependent on the project.
+
+### Discussion
+
+Any big take-aways? Are there any avenues for future work, whether or not you intend to pursue them yourselves? Is there anything that just didn’t work? What did you learn?
