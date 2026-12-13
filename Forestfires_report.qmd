@@ -18,7 +18,7 @@ Burned area is hard to model because it is very skewed. Of the 517 fires in the 
 2.  If it spreads, how large does it get?
     a.  For fires with area \> 0, fit a regression on log burned area
 
-Our goal is to understand *which* conditions matter, not only to predict. Instead of reporting prediction error alone, we interpret each model's coefficients to describe how much each factor changes a fire's chance of spreading and its expected size. Both models include temperature, humidity, and a temperature × humidity interaction term, so we can test whether the effect of heat depends on how dry the air is.
+Our goal is to understand *which* conditions matter, not only to predict. Instead of reporting prediction error alone, we interpret each model's coefficients to describe how much each factor changes a fire's chance of spreading and its expected size. Both models test temperature, humidity, and a temperature × humidity interaction term, so we can test whether the effect of heat depends on how dry the air is.
 
 #### Data
 
@@ -43,27 +43,147 @@ The data comes from the UCI Machine Learning Repository's Forest Fires dataset (
 The Forest Fires dataset is widely used as a benchmark for new machine-learning methods. Biau et al. (*Neural Random Forests*) and Wager (*Asymptotic Theory for Random Forests*) use it to test random-forest methods, and Yoon et al. use it to evaluate a genetic-algorithm crossover method. These papers study the methods, not forest fires. Work that focuses on the fires themselves, beginning with Cortez and Morais (2007), aims for prediction accuracy and treats burned area as a single log-transformed outcome, even though 247 of the 517 fires burned less than 100m^2^. Our project instead splits the outcome into whether a fire spreads and how large it grows, and focuses on interpreting which conditions drive each.
 
 ### Preprocessing
+All data preparation is in one shared script, `scripts/setup.R`, which the EDA and both model files source, so every analysis uses the same data and predictors. The data has no missing values. Four rows are exact duplicates of other rows. We kept them, since two fires can plausibly occur in the same grid cell on the same day, and each model checks whether they affect its results. Weather and FWI values come from one daily station reading, so we labeled fires that share the same readings with a `weather_day` group (484 days for 517 fires).
 
-The dataset has no missing values, so no rows needed to be removed or imputed. We then checked the data for quality issues. Four rows are exact duplicates of other rows, which not removed, due to the high plausibly of two fires occurring in the same place on the same day. It is impossible to fully identify them as duplicates without the information on time and year of the fire. The Fine Fuel Moisture Code (FFMC) has a long left tail: 12 fires have an FFMC below 80, with a minimum of 18.7, while the median is 91.6. Rain is also very sparse, since only 8 of the 517 fires had any rain recorded.
+We grouped months into a `season` factor, because several months have only one or two fires, and used summer (233 fires) as the reference level. We centered temperature and humidity at their means (18.9 °C and 44.3%), so that if the interaction is in the model, the temperature coefficient is the effect at average humidity. We also computed dew point from temperature and humidity, to compare it with relative humidity. We dropped rain (only 8 fires had any), day of week, and the Drought Code (DC), which overlaps heavily with season and DMC (VIF of 8 to 9) without improving AIC. For Model 1, we turned the grid coordinates X and Y into categories (grid column and row). Rows 8 and 9 have only 7 fires between them, so we merged them into row 6.
 
-Next, we created new variables. We converted `month` and `day` to ordered factors and grouped the months into a `season` factor (winter, spring, summer, and fall), because several months have only one or two fires. We also added `rain_any`, which records whether any rain fell, and `dew`, the dew point calculated from temperature and relative humidity.
-
-We then built the outcome for each model. For the logistic model, `spread` equals 1 if a fire burned more than 0 hectares and 0 otherwise, which gives 270 fires that spread and 247 that did not. For the linear model, we took the log of the burned area. Area is measured in hectares and is heavily right-skewed: among fires that spread, the median is 6.4 hectares but the largest fire burned 1,090 hectares. The log transform puts area on a much more manageable scale. Because log(0) is undefined, `log_area` is only defined for fires that spread.
-
-The two models use different subsets of the data. The logistic model uses all 517 fires, and the linear model uses the 270 fires that spread. For the linear model, we split those 270 fires into an 80/20 training and test set, giving 216 rows for training and 54 for testing. The test set lets us check how well the model predicts fires it has not seen. We set a random seed before splitting so that our results are reproducible.
-
-We used the following R packages: tidyverse, broom, scales, and tidymodels.
+For the logistic model, `spread` is 1 if a fire burned more than 0 ha (270 fires) and 0 otherwise (247). For the linear model, we log-transformed area, which is heavily right-skewed (median 6.4 ha among fires that spread, maximum 1,090 ha). The logistic model uses all 517 fires with 10-fold cross-validation. The linear model uses the 270 fires that spread, split 80/20 into 216 training and 54 test fires with a fixed random seed of 42. We used the R packages tidyverse, scales, broom, knitr, car, rsample, sandwich, and lmtest.
 
 ### Methods
 
-We choose to implement two different models one to capture the spread and one to capture the size.
+We fit two models: one for whether a fire spreads and one for how large it grows once it spreads. Splitting the problem this way handles the two features of burned area that make a single regression fit poorly: almost half of the fires are recorded as 0 hectares, and the rest are heavily right-skewed. In other words, many fires start but never grow past a small area. Both models use the same core predictors, defined once in our shared setup script: centered temperature, centered relative humidity, wind speed, three FWI indices (FFMC, DMC, and ISI), and season, with summer as the reference. Model 1 also includes the fire's location. Both models were fit with and without a temperature × humidity interaction, so we could test whether the effect of heat depends on how dry the air is.
 
-A clear explanation of what methods and models you chose to employ, and things like hyperparameter tuning and model selection.
+#### Model 1: Does a fire spread?
+
+We used a logistic regression to model the probability that a fire spreads (area > 0), using all 517 fires. The final model is:
+
+$$\text{logit}\,P(\text{spread}) = \beta_0 + \beta_1\,\text{temp}_c + \beta_2\,\text{RH}_c + \beta_3\,\text{wind} + \beta_4\,\text{FFMC} + \beta_5\,\text{DMC} + \beta_6\,\text{ISI} + \gamma\,\text{season} + \delta\,\text{column} + \eta\,\text{row}$$
+
+where column and row are the fire's grid column and row, treated as categories. We used a likelihood-ratio (χ²) test to compare the model with and without a temperature × humidity interaction term, and would have kept the interaction only if it was significant at the 0.05 level. A second likelihood-ratio test checked whether the 12 location coefficients, taken together, improved the model. We report each effect as an odds ratio, exp(β), with a 95% confidence interval. An odds ratio above 1 means the predictor raises the odds that a fire spreads, and one below 1 means it lowers them. Because raw residuals from a logistic model can only take two values for a given fitted probability, we checked the fit with binned residuals: we grouped fires into 20 bins by fitted probability and compared each bin's average residual with ±2 standard error bands. We measured how well the model separates fires that spread from fires that did not with a 10-fold cross-validated AUC, where 0.5 is no better than a coin flip and 1 is perfect. Finally, we refit the model without the four duplicate rows to check that they do not change the odds ratios.
+
+#### Model 2: If it spreads, how large does it get?
+
+We used a linear regression on log(area) for the 270 fires that spread, with the same core predictors and no location. The final model is:
+
+$$\log(\text{area}) = \beta_0 + \beta_1\,\text{temp}_c + \beta_2\,\text{RH}_c + \beta_3\,\text{wind} + \beta_4\,\text{FFMC} + \beta_5\,\text{DMC} + \beta_6\,\text{ISI} + \gamma\,\text{season} + \varepsilon$$
+
+The model was fit on the 216 training fires. We compared the models with and without the interaction using a partial F-test, again keeping the interaction only if it was significant at the 0.05 level, and used a second F-test to check whether location improved the model. Because the outcome is logged, we report each effect as the percent change in burned area for a one-unit increase in the predictor, (exp(β) − 1) × 100, with a 95% confidence interval. We checked the model's assumptions with residual-vs-fitted, normal Q-Q, and scale-location plots, and checked multicollinearity with variance inflation factors (VIF), treating values above about 5 as a concern.
+
+We used Cook's distance to look for influential fires, comparing it with the common 4/n cutoff and with 1, the threshold for serious influence. We paid particular attention to the two largest fires in the data: 1,090.84 ha on a Saturday in September and 746.28 ha on a Thursday in August. Both burned on hot, dry days (25.1 °C and 27.5 °C, both at 27% relative humidity, with no rain). Only the September fire fell in the training set, so it is the only one of the two with a Cook's distance. We measured predictive performance on the 54 test fires with RMSE and test R², compared with a baseline that predicts the training mean of log(area) for every fire. A test R² below 0 would mean the model predicts worse than this baseline.
+
+#### Model selection and robustness
+
+Neither model has hyperparameters to tune. Model selection had four steps. First, we dropped the Drought Code (DC), which was strongly collinear with season and DMC (VIF 8 to 9) and did not improve AIC in either model. Second, we tested the temperature × humidity interaction in each model with a nested-model test, and would have kept it only if it was significant at the 0.05 level. It was not significant in either model. Third, we compared relative humidity with dew point using AIC. All versions were within 2 AIC units, so we kept relative humidity, which is easier to interpret. Fourth, we tested location (grid column and row as categories). It improved Model 1 (likelihood-ratio p < 0.001) but not Model 2 (F-test p = 0.59), so only Model 1 includes it. Because location was added after we saw that it improved the fit, we also checked it with 10-fold cross-validation, where it raised the AUC from 0.557 to 0.600.
+
+We kept the four duplicate rows, and each model checks whether they affect its results: Model 1 is refit without them, and none of them fell in Model 2's training set, so Model 2's coefficients are unaffected. Fires on the same day share the same weather readings, so they are not fully independent, and the usual standard errors may be too small. We therefore also computed cluster-robust standard errors grouped by `weather_day`, using the sandwich and lmtest packages.
 
 ### Results
 
-What does your model do, and how well does it do it? This is vague because it is very much dependent on the project.
+Both final models use main effects only, without DC or the temperature × humidity interaction. Model 1 also includes the fire's location in the park (see Methods). The tables below report each model's effects, followed by how well each model fits and predicts.
+
+#### Model 1: Does a fire spread?
+
+Model 1 estimates the probability that a fire burns at least 100 m², using all 517 fires. It includes the weather variables, FWI indices, season, and the fire's location (grid column and row as categories). An odds ratio above 1 means the predictor raises the odds that a fire spreads, and an odds ratio below 1 means it lowers them.
+
+**Table 1.** Odds ratios for a fire burning at least 100 m² (n = 517; location coefficients not shown)
+
+| Predictor | Odds ratio | 95% CI | p-value |
+|---|---|---|---|
+| Temperature (per °C) | 1.018 | 0.956 – 1.083 | 0.578 |
+| Relative humidity (per %) | 0.999 | 0.982 – 1.016 | 0.942 |
+| **Wind (per km/h)** | **1.125** | **1.007 – 1.259** | **0.039** |
+| FFMC | 1.054 | 1.002 – 1.124 | 0.072\* |
+| DMC | 1.000 | 0.996 – 1.004 | 0.915 |
+| ISI | 0.985 | 0.932 – 1.039 | 0.589 |
+| Winter (vs. summer) | 2.967 | 0.892 – 10.163 | 0.079 |
+| Spring (vs. summer) | 0.641 | 0.260 – 1.562 | 0.330 |
+| Fall (vs. summer) | 1.151 | 0.714 – 1.858 | 0.563 |
+
+\*The profile-likelihood confidence interval and the Wald p-value disagree for FFMC, likely because of its long left tail, so we treat it as borderline.
+
+Location was the strongest predictor of spread. Together, the grid column and row significantly improved the model (likelihood-ratio χ²(12) = 33.8, p < 0.001; AIC 718.5 without location vs. 708.7 with it). Fires in grid column 3 had about a quarter of the odds of spreading of fires in column 1 (OR = 0.23, 95% CI: 0.09 to 0.59), and only 34% of fires in the bottom row of the grid spread, compared with 52–55% in the other rows. Among the weather variables, only wind was significant: each additional km/h multiplied the odds of spreading by about 1.13 (95% CI: 1.01 to 1.26). FFMC was borderline, and no other weather variable, FWI index, or season was significant.
+
+#### Model 2: How large does a fire get?
+
+Model 2 estimates how large a fire grows among the 270 fires that burned at least 100 m². Because the response is log(area), each coefficient is reported as a percent change in burned area for a one-unit increase in the predictor. The model was fit on a training set of 216 fires, and the remaining 54 were held out for testing. Adding location did not improve this model (F(12, 194) = 0.86, p = 0.59), so it was left out.
+
+**Table 2.** Percent change in burned area among fires that spread (training set, n = 216)
+
+| Predictor | % change in area | 95% CI | p-value |
+|---|---|---|---|
+| Temperature (per °C) | +2.2 | −4.3 to +9.2 | 0.514 |
+| Relative humidity (per %) | −0.03 | −1.9 to +1.9 | 0.974 |
+| Wind (per km/h) | +6.5 | −5.4 to +19.9 | 0.299 |
+| FFMC | −0.2 | −8.7 to +9.1 | 0.962 |
+| DMC | +0.3 | −0.1 to +0.8 | 0.142 |
+| ISI | −2.4 | −9.2 to +5.0 | 0.518 |
+| Winter (vs. summer) | +234 | −22 to +1332 | 0.104 |
+| Spring (vs. summer) | +191 | −3 to +776 | 0.058 |
+| **Fall (vs. summer)** | **+79** | **+7 to +200** | **0.027** |
+
+Season was the only significant predictor of fire size. Fall fires burned about 79% more area than summer fires (95% CI: +7% to +200%). In this dataset, 99 of the 125 summer fires occurred in August and 97 of the 102 fall fires occurred in September, so this result mainly compares September fires with August fires. None of the weather variables or FWI indices was significant. Spring and winter have only 24 and 19 fires, so their estimates are very imprecise.
+
+#### Model performance
+
+**Table 3.** How well each model fits and predicts
+
+| | Model 1 (spread) | Model 2 (size) |
+|---|---|---|
+| Validation | 10-fold cross-validation | 80/20 train/test split |
+| Predictive performance | CV AUC = 0.600 (SD 0.084) with location, vs. 0.557 (SD 0.096) without; in-sample AUC = 0.670 | Test RMSE = 1.534 vs. 1.586 for a mean-only baseline; test R² = 0.064 |
+| Reference point | AUC = 0.5 is no better than chance | R² = 0 is no better than predicting the training mean |
+| Diagnostics | All binned residuals within ±2 SE | Constant spread, approximately normal residuals, maximum Cook's distance 0.045 |
+
+Both models fit the data adequately, but both predict only modestly better than chance. Model 1 ranks a fire that spread above one that did not about 60% of the time, and most of its improvement over chance comes from location. Model 2 reduces prediction error on held-out fires by about 6% compared with predicting the average size for every fire. The largest fire (1,091 ha) had the largest residual in Model 2, but its Cook's distance was only 0.025, so no single fire drove the results.
+
+#### Robustness checks
+
+Removing the four duplicate rows did not change either model's conclusions. In Model 1, the winter odds ratio moved from 2.97 to 2.76, and the other odds ratios changed by less than 10%. In Model 2, none of the duplicates fell in the training set.
+
+Fires recorded on the same day share one weather reading, so their errors may not be independent. We therefore recomputed standard errors clustered by weather day (484 days among Model 1's 517 fires and 209 days among Model 2's 216 training fires). Because few days had more than one fire, the clustered p-values were close to the usual ones, and both significant results held (wind: p = 0.030; fall: p = 0.030). Two borderline coefficients moved below 0.05: FFMC in Model 1 (p = 0.024) and spring in Model 2 (p = 0.042). Because FFMC's usual p-value was 0.072 and there are so few spring fires, we do not interpret either one.
 
 ### Discussion
 
-Any big take-aways? Are there any avenues for future work, whether or not you intend to pursue them yourselves? Is there anything that just didn’t work? What did you learn?
+#### Key takeaways
+
+Splitting the outcome into two stages showed that different conditions are associated with each stage. Whether a fire spread past 100 m² depended mostly on where it started: location was the strongest predictor of spread, and wind was the only significant weather variable, with each additional km/h multiplying the odds of spreading by about 1.13. Among fires that spread, how large they grew was associated with timing within the season rather than location. September fires burned about 79% more area than August fires, after adjusting for weather and FWI indices. A single regression on burned area would have mixed these effects together. This may explain why Cortez and Morais (2007) found location unhelpful for predicting burned area: in our data, location matters for whether a fire spreads but not for how large it grows. The weather and season effects are not strong, however. Both p-values are just below 0.05 (wind: 0.039; fall: 0.027), although both held when standard errors were clustered by weather day.
+
+The most important takeaway is how little the measured conditions explain. Model 1 ranked fires that spread above those that did not 60% of the time, and most of that came from location rather than weather. Model 2 reduced prediction error on held-out fires by only about 6% compared with predicting the average fire size. This matches earlier work on this dataset: in the original study, no machine-learning model beat a naive predictor of the average burned area in terms of RMSE (Cortez & Morais, 2007). One likely reason is that each fire's weather is a single reading from one station, taken when the fire was detected. That reading cannot capture changes in weather while the fire burned, local terrain, or how quickly firefighters responded, all of which likely affect how a fire develops.
+
+Both of our main patterns have plausible explanations that our data cannot confirm. Location may matter because fires in some parts of the park are spotted and put out sooner, for example near villages or roads, so more of them stay under 100 m². It may also reflect differences in vegetation or terrain. The September effect may reflect drought building up over the summer, but the Drought Code (DC), which measures this buildup, was so closely tied to season that we had to drop it from both models. As a result, we cannot separate a drought effect from other differences between August and September, such as human activity or firefighting resources late in the season.
+
+#### What didn't work
+
+Several parts of our original plan did not hold up. The main hypothesis in our proposal was that the effect of temperature would depend on humidity, but the temperature × humidity interaction was not significant in either model (Model 1: p = 0.55; Model 2: p = 0.35). Replacing temperature and humidity with dew point, as suggested in feedback on our proposal, made no meaningful difference: all three versions of the moisture terms were within 2 AIC units of each other in both models. The FWI indices, which are designed to rate fire danger, also added little. DMC and ISI were not significant in either model, and FFMC was at most borderline in Model 1. This is consistent with Cortez and Morais (2007), who found that raw weather measurements predicted burned area better than the FWI indices.
+
+The Drought Code (DC) caused a less obvious problem. With DC included, each model reported a significant season effect: winter in Model 1 (before location was added) and a much larger fall effect in Model 2. Both turned out to be artifacts. DC is strongly collinear with season (VIF 8 to 9), and the two variables' coefficients were pushing in opposite directions. After DC was removed, the winter effect in Model 1 was no longer significant, and the fall effect in Model 2 dropped from +141% to +79%. If we had not checked variance inflation factors, we would have reported effects that came from collinearity rather than from the data.
+
+Location almost went unnoticed. It was left out of our first versions of both models without a recorded reason. A one-unit step on the park's grid map does not correspond to a consistent change in risk, so location was only informative when the grid column and row were treated as categories rather than as numbers. Coded that way, it emerged as the strongest predictor of spread.
+
+#### Limitations
+
+The largest limitation is the data itself. Each fire's weather is a single reading from one station near the center of the park, taken when the fire was detected. Rain was recorded for only 8 of the 517 fires. The dataset has no information on how long each fire burned, how quickly firefighters responded, or the vegetation and terrain at each location, so we cannot explain why location matters for spread. The dataset also has no year variable, so we cannot check whether conditions changed between 2000 and 2003.
+
+The sample is also small and unbalanced. Most fires occurred in August and September, and winter and spring have only 19 and 24 fires, so their estimates are very imprecise. Location adds 12 coefficients to Model 1, and 16 of the park's 36 occupied grid cells contain fewer than 5 fires. Our significant weather and season findings have p-values just below 0.05 (0.039 and 0.027). Each model tested about nine of these coefficients, so at a 0.05 threshold, one false positive per model would not be surprising. We therefore treat these findings as suggestive rather than conclusive. The location effect is on firmer ground, because it was tested jointly (p < 0.001) and improved cross-validated performance.
+
+#### Future work
+
+The most direct extension is to combine the two stages. Multiplying Model 1's probability of spread by Model 2's expected size would give each fire's expected burned area, which could then be compared with single-model approaches from earlier work. Gamma or heavy-tailed regression models may also handle the largest fires better than a linear model on log(area). A spatial model that lets neighboring grid cells share information would estimate location effects more reliably than treating each column and row separately.
+
+Better data would likely matter more than better models. Weather recorded throughout each fire, response times, and vegetation and terrain for each grid cell would capture the factors that most likely determine how a fire develops. They would also show whether the location effect comes from how quickly fires are detected or from the landscape itself. A dataset with a year variable and more winter and spring fires would allow seasonal and long-term effects to be estimated more precisely.
+
+#### What we learned
+
+This project showed us how the structure of a model shapes its conclusions. Separating whether a fire spreads from how large it grows revealed that the two stages had different associated conditions, which a single regression would have hidden. We also learned that modeling decisions need to be checked and recorded. Collinearity produced effects that looked significant but disappeared once DC was removed, and location, which we had left out without a recorded reason, turned out to be the strongest predictor of spread once it was coded as categories instead of numbers. Finally, we learned that a weak result is still a result. Reporting that weather at the time of detection explains little about fire behavior, and checking that the conclusion holds under different specifications, was as important as finding significant effects.
+
+### References
+
+Biau, G., Scornet, E., & Welbl, J. (2019). Neural random forests. *Sankhyā A, 81*(2), 347–386. <https://doi.org/10.1007/s13171-018-0133-y>
+
+Cortez, P., & Morais, A. (2007). A data mining approach to predict forest fires using meteorological data. In *Proceedings of the 13th Portuguese Conference on Artificial Intelligence (EPIA 2007)* (pp. 512–523).
+
+Cortez, P., & Morais, A. (2007). *Forest Fires* \[Dataset\]. UCI Machine Learning Repository. <https://doi.org/10.24432/C5D88D>
+
+Wager, S. (2014). *Asymptotic theory for random forests* (arXiv:1405.0352). arXiv. <https://arxiv.org/abs/1405.0352>
+
+Yoon, Y., Kim, Y.-H., Moraglio, A., & Moon, B.-R. (2012). A theoretical and empirical study on unbiased boundary-extended crossover for real-valued representation. *Information Sciences, 183*(1), 48–65. <https://doi.org/10.1016/j.ins.2011.07.013>

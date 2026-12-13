@@ -1,6 +1,6 @@
 ---
 title: "Model 1: Does a Fire Spread?"
-format: html
+format: pdf
 editor: visual
 execute:
   warning: false
@@ -11,14 +11,19 @@ execute:
 source("../scripts/setup.R")
 library(broom)
 
-nrow(ff_model)       
+# Decision 7: Model 1 also uses location, as categories (grid column and row).
+# Rows 8 and 9 have only 7 fires between them, so they are merged into row 6.
+ff_model <- ff_model |> mutate(Xf = factor(X), Yf = factor(pmin(Y, 6)))
+
+nrow(ff_model)
 count(ff_model, spread)
 ```
 
 ## 1. Fit with and without the temp × moisture interaction
 
 ```{r}
-f <- model_formulas("spread")
+# Shared formulas from setup.R, plus location (Decision 7)
+f <- model_formulas("spread") |> map(\(x) update(x, . ~ . + Xf + Yf))
 f$main
 f$int
 
@@ -39,13 +44,45 @@ final_glm <- if (lr_p < 0.05) m1 else m0
 formula(final_glm)
 ```
 
+### Humidity or dew point?
+
+Dew point combines temperature and humidity into one measure. We compare it with the relative-humidity versions using AIC. A difference under 2 is a tie.
+
+```{r}
+m_dew <- update(m0, . ~ . - RH_c + dew_c)
+
+tibble(
+  Model = c("temp + RH", "temp × RH", "temp + dew point"),
+  AIC   = c(AIC(m0), AIC(m1), AIC(m_dew))
+) |>
+  knitr::kable(digits = 2)
+```
+
+## 2b. Does location matter?
+
+Location is 12 coefficients (8 for the grid column, 4 for the grid row), so we test them together with a likelihood-ratio test instead of one at a time.
+
+```{r}
+m_noloc <- update(final_glm, . ~ . - Xf - Yf)
+anova(m_noloc, final_glm, test = "Chisq")
+AIC(m_noloc, final_glm)
+
+# Spread rate by grid column (X) and row (Y)
+ff_model |> group_by(X)  |> summarise(fires = n(), spread_rate = mean(spread))
+ff_model |> group_by(Yf) |> summarise(fires = n(), spread_rate = mean(spread))
+
+# Grid cells that had at least one fire, and how many of them had fewer than 5
+cell_counts <- count(ff_model, X, Y)
+c(cells = nrow(cell_counts), under_5_fires = sum(cell_counts$n < 5))
+```
+
 ## 3. Odds ratios with 95% CIs
 
 An odds ratio (OR) is exp(β). OR \> 1 means the predictor raises the odds that a fire spreads, and OR \< 1 means it lowers them. For example, OR = 1.10 for wind means each extra km/h multiplies the odds of spreading by 1.10 (+10%).
 
 ```{r}
 or_tbl <- tidy(final_glm, conf.int = TRUE, exponentiate = TRUE) |>
-  filter(term != "(Intercept)") |>
+  filter(term != "(Intercept)", !str_detect(term, "^Xf|^Yf")) |>   # location tested in 2b
   select(term, estimate, conf.low, conf.high, p.value)
 
 knitr::kable(or_tbl, digits = 3,
@@ -68,7 +105,9 @@ ggplot(or_tbl, aes(estimate, fct_rev(term))) +
 moist_levels <- quantile(ff_model[[moisture]], c(0.1, 0.5, 0.9))
 temp_seq     <- seq(min(ff_model$temp_c), max(ff_model$temp_c), length.out = 50)
 
-grid <- prediction_grid(ff_model, temp_c = temp_seq, !!moisture := moist_levels)
+grid <- prediction_grid(ff_model, temp_c = temp_seq, !!moisture := moist_levels) |>
+  mutate(Xf = factor("4", levels = levels(ff_model$Xf)),   # most common grid cell
+         Yf = factor("4", levels = levels(ff_model$Yf)))
 
 grid$p_spread <- predict(final_glm, newdata = grid, type = "response")
 
@@ -129,10 +168,17 @@ cv_auc <- map_dbl(1:k, \(i) {
   auc(test$spread, predict(fit, newdata = test, type = "response"))
 })
 
+# Same folds, without location, to see how much location adds
+cv_auc_noloc <- map_dbl(1:k, \(i) {
+  fit <- glm(formula(m_noloc), family = binomial, data = ff_model[folds != i, ])
+  auc(ff_model$spread[folds == i], predict(fit, newdata = ff_model[folds == i, ], type = "response"))
+})
+
 tibble(
-  `CV AUC (mean)` = mean(cv_auc),
-  `CV AUC (SD)`   = sd(cv_auc),
-  `In-sample AUC` = auc(ff_model$spread, fitted(final_glm))
+  Model           = c("With location", "Without location"),
+  `CV AUC (mean)` = c(mean(cv_auc), mean(cv_auc_noloc)),
+  `CV AUC (SD)`   = c(sd(cv_auc), sd(cv_auc_noloc)),
+  `In-sample AUC` = c(auc(ff_model$spread, fitted(final_glm)), auc(ff_model$spread, fitted(m_noloc)))
 ) |> knitr::kable(digits = 3)
 ```
 
@@ -167,6 +213,6 @@ tibble(
   p_usual   = summary(final_glm)$coefficients[, "Pr(>|z|)"],
   p_cluster = cl_test[, "Pr(>|z|)"]
 ) |>
-  filter(term != "(Intercept)") |>
+  filter(term != "(Intercept)", !str_detect(term, "^Xf|^Yf")) |>
   knitr::kable(digits = 3, col.names = c("Term", "p-value (usual)", "p-value (clustered by day)"))
 ```
