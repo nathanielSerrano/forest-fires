@@ -170,3 +170,24 @@ c(fires_pos = sum(duplicated(fires_pos)),
 ```
 
 If `train` is 0, the training data has no duplicates, so the coefficients above are unaffected and no refit is needed. The two copies were split between the training and test sets, or both went to the test set.
+
+## 9. Robustness: standard errors clustered by weather day
+
+Fires recorded on the same day share one weather reading, so their errors may not be independent. Here we recompute the standard errors treating each weather day as a cluster.
+
+```{r}
+library(sandwich)
+library(lmtest)
+
+n_distinct(train$weather_day)   # number of weather days among the 216 training fires
+
+cl_test <- coeftest(final_lm, vcov = vcovCL(final_lm, cluster = train$weather_day))
+
+tibble(
+  term      = rownames(cl_test),
+  p_usual   = summary(final_lm)$coefficients[, "Pr(>|t|)"],
+  p_cluster = cl_test[, "Pr(>|t|)"]
+) |>
+  filter(term != "(Intercept)") |>
+  knitr::kable(digits = 3, col.names = c("Term", "p-value (usual)", "p-value (clustered by day)"))
+```

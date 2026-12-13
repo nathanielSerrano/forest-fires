@@ -151,3 +151,22 @@ tibble(term = names(coef(final_glm)),
        OR_no_dups  = exp(coef(glm_nodup))) |>
   knitr::kable(digits = 3)
 ```
+
+## 8. Robustness: standard errors clustered by weather day
+
+```{r}
+library(sandwich)
+library(lmtest)
+
+n_distinct(ff_model$weather_day)   # number of weather days among the 517 fires
+
+cl_test <- coeftest(final_glm, vcov = vcovCL(final_glm, cluster = ff_model$weather_day))
+
+tibble(
+  term      = rownames(cl_test),
+  p_usual   = summary(final_glm)$coefficients[, "Pr(>|z|)"],
+  p_cluster = cl_test[, "Pr(>|z|)"]
+) |>
+  filter(term != "(Intercept)") |>
+  knitr::kable(digits = 3, col.names = c("Term", "p-value (usual)", "p-value (clustered by day)"))
+```
