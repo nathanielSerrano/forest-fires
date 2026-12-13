@@ -1,0 +1,56 @@
+---
+title: "Forest Fires"
+format: html
+editor: visual
+---
+  
+
+```{r}
+library(scales)
+library(tidyverse)
+
+forestfires <- read_csv("./data/forest+fires/forestfires.csv")
+glimpse(forestfires)
+```
+
+```{r}
+ggplot(forestfires, aes(month)) +
+  geom_bar() +
+  scale_x_discrete(limits = tolower(month.abb)) +
+  labs(
+    title = "Number of Forest Fires per each Month",
+    x = "Month",
+    y = "Number of Fires"
+  )
+```
+
+```{r}
+ggplot(forestfires, aes(month, fill = area > 0.0)) +
+  geom_bar() +
+  scale_x_discrete(limits = tolower(month.abb)) +
+  labs(
+    title = "Number of Forest Fires per each Month",
+    x = "Month",
+    y = "Number of Fires"
+  )
+```
+
+```{r}
+
+forestfires <- forestfires |> mutate(spread = if_else(area == 0,0,1))
+
+ggplot(forestfires, aes(month, fill = (area > 0.0 & FFMC < 95))) +
+  geom_bar() +
+  scale_x_discrete(limits = tolower(month.abb)) +
+  labs(
+    title = "Number of Forest Fires per each Month",
+    x = "Month",
+    y = "Number of Fires"
+  )
+```
+
+```{r}
+
+
+
+```
